@@ -3,39 +3,718 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>PDF Answer-Copy Checker</title>
-  <link rel="stylesheet" href="styles.css" />
+  <title>PDF Copy Evaluator (Red Ink Only)</title>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script src="https://unpkg.com/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+  <style>
+    :root {
+      --toolbar-bg: #2a2a2e;
+      --toolbar-border: #18181b;
+      --btn-hover: #3f3f46;
+      --btn-active: #52525b;
+      --viewer-bg: #525659;
+      --red-ink: #dc2626;
+    }
+
+    * {
+      box-sizing: border-box;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    body {
+      margin: 0;
+      background: var(--viewer-bg);
+      color: #f4f4f5;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* PDF.js Style Top Toolbar */
+    .pdfjs-toolbar {
+      min-height: 44px;
+      background: var(--toolbar-bg);
+      border-bottom: 1px solid var(--toolbar-border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      padding: 4px 12px;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+      z-index: 20;
+      gap: 6px;
+    }
+
+    .toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .divider {
+      width: 1px;
+      height: 22px;
+      background: #4b4b52;
+      margin: 0 4px;
+    }
+
+    .t-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: #e4e4e7;
+      height: 30px;
+      padding: 0 9px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+    }
+
+    .t-btn:hover { background: var(--btn-hover); }
+    .t-btn.active {
+      background: var(--btn-active);
+      border-color: #71717a;
+      color: #ffffff;
+      box-shadow: inset 0 1px 3px rgba(0,0,0,0.4);
+    }
+
+    .t-select {
+      background: #18181b;
+      color: #f4f4f5;
+      border: 1px solid #4b4b52;
+      border-radius: 4px;
+      height: 28px;
+      padding: 0 6px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    .red-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: var(--red-ink);
+      display: inline-block;
+      border: 1px solid #fca5a5;
+    }
+
+    .page-indicator {
+      font-size: 13px;
+      color: #d4d4d8;
+      padding: 0 5px;
+    }
+
+    /* Main Scrollable Canvas Area */
+    #viewer-container {
+      flex: 1;
+      overflow-y: auto;
+      overflow-x: auto;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 18px;
+    }
+
+    .page-wrapper {
+      position: relative;
+      background: #ffffff;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+      user-select: none;
+    }
+
+    .page-wrapper.cursor-stamp { cursor: crosshair; }
+    .page-wrapper.cursor-text { cursor: text; }
+    .page-wrapper.cursor-pen { cursor: cell; }
+
+    .draw-canvas, .annotation-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+    }
+
+    .annotation-layer { pointer-events: none; }
+
+    /* Red-Only Stamps */
+    .red-tick, .red-cross {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      color: var(--red-ink);
+      font-weight: 900;
+      font-size: 30px;
+      line-height: 1;
+      pointer-events: none;
+    }
+
+    /* Editable & Movable Red Text Container */
+    .red-text-wrapper {
+      position: absolute;
+      transform: translate(-6px, -50%);
+      display: inline-flex;
+      align-items: flex-start;
+      pointer-events: auto;
+      border: 1px dashed transparent;
+      border-radius: 3px;
+    }
+
+    .red-text-wrapper:hover,
+    .red-text-wrapper.selected {
+      border-color: rgba(220, 38, 38, 0.6);
+      background: rgba(254, 226, 226, 0.15);
+    }
+
+    .drag-handle {
+      cursor: move;
+      color: rgba(220, 38, 38, 0.7);
+      font-size: 12px;
+      padding: 2px 3px;
+      opacity: 0;
+      user-select: none;
+    }
+
+    .red-text-wrapper:hover .drag-handle,
+    .red-text-wrapper.selected .drag-handle {
+      opacity: 1;
+    }
+
+    .red-text-box {
+      color: var(--red-ink);
+      font-weight: 700;
+      line-height: 1.25;
+      background: transparent;
+      outline: none;
+      padding: 1px 4px;
+      min-width: 24px;
+      cursor: text;
+      white-space: pre-wrap;
+    }
+
+    .empty-state {
+      margin-top: 22vh;
+      text-align: center;
+      color: #e4e4e7;
+    }
+  </style>
 </head>
 <body>
-  <header class="toolbar">
-    <label class="btn primary">
-      Open Student PDF
-      <input type="file" id="pdf-upload" accept="application/pdf" hidden />
-    </label>
 
-    <button id="mode-tick" class="btn active-tick" data-mode="tick">✓ Tick (1)</button>
-    <button id="mode-cross" class="btn" data-mode="cross">✗ Cross (2)</button>
-
-    <div class="mark-group">
-      <button id="mode-mark" class="btn" data-mode="mark">Stamp Marks (3):</button>
-      <input type="number" id="mark-value" class="mark-input" value="1" step="0.5" />
+  <!-- PDF.js-Style Top Bar -->
+  <header class="pdfjs-toolbar">
+    <!-- Left: File Open & Page Count -->
+    <div class="toolbar-group">
+      <label class="t-btn" title="Open Student PDF">
+        📂 Open File
+        <input type="file" id="pdf-upload" accept="application/pdf" hidden />
+      </label>
+      <div class="divider"></div>
+      <span class="page-indicator" id="page-info">Pages: 0</span>
     </div>
 
-    <button id="undo-btn" class="btn">↩ Undo (Ctrl+Z)</button>
-    <button id="export-btn" class="btn primary">⬇ Download Graded PDF</button>
+    <!-- Center: Red-Only Evaluation Tools -->
+    <div class="toolbar-group">
+      <span class="t-btn" style="cursor:default;" title="Strictly Red Ink Only">
+        <span class="red-dot"></span> Red Only
+      </span>
+      <div class="divider"></div>
 
-    <div class="score-badge">Total Marks: <span id="total-score">0</span></div>
+      <button id="tool-tick" class="t-btn active" onclick="setTool('tick')" title="Click anywhere for Red Tick (1)">
+        <span style="color:#ef4444; font-weight:900;">✓</span> Right (1)
+      </button>
+
+      <button id="tool-cross" class="t-btn" onclick="setTool('cross')" title="Click anywhere for Red Cross (2)">
+        <span style="color:#ef4444; font-weight:900;">✗</span> Wrong (2)
+      </button>
+
+      <button id="tool-text" class="t-btn" onclick="setTool('text')" title="Click to add or click existing text to edit (3)">
+        <span style="color:#ef4444; font-weight:900;">T</span> Text / Marks (3)
+      </button>
+
+      <!-- Font Size Controls for Active or New Text -->
+      <button class="t-btn" onclick="adjustFontSize(-2)" title="Decrease Text Size">A−</button>
+      <select id="font-size-select" class="t-select" onchange="setFontSize(this.value)" title="Text Font Size">
+        <option value="11">11px</option>
+        <option value="13">13px</option>
+        <option value="16" selected>16px</option>
+        <option value="20">20px</option>
+        <option value="24">24px</option>
+        <option value="30">30px</option>
+      </select>
+      <button class="t-btn" onclick="adjustFontSize(2)" title="Increase Text Size">A+</button>
+
+      <div class="divider"></div>
+
+      <!-- Freehand Draw Tool + Pen Thickness -->
+      <button id="tool-pen" class="t-btn" onclick="setTool('pen')" title="Freehand Red Draw Tool (4)">
+        ✎ Draw (4)
+      </button>
+      <select id="pen-width-select" class="t-select" title="Red Pen Thickness">
+        <option value="1.5">Thin</option>
+        <option value="2.5" selected>Medium</option>
+        <option value="4">Thick</option>
+      </select>
+
+      <div class="divider"></div>
+      <button class="t-btn" onclick="undoLast()" title="Undo last mark (Ctrl+Z)">↩ Undo</button>
+    </div>
+
+    <!-- Right: Zoom, Print & Download -->
+    <div class="toolbar-group">
+      <button class="t-btn" onclick="changeZoom(-0.2)" title="Zoom Out">−</button>
+      <span class="page-indicator" id="zoom-level">130%</span>
+      <button class="t-btn" onclick="changeZoom(0.2)" title="Zoom In">+</button>
+      <div class="divider"></div>
+      <button class="t-btn" onclick="printGradedPDF()" title="Print Evaluated Copy (Ctrl+P)">
+        🖨 Print
+      </button>
+      <button class="t-btn" style="background:#dc2626; color:#fff; font-weight:600;" onclick="downloadGradedPDF()" title="Download Evaluated PDF">
+        ⬇ Download
+      </button>
+    </div>
   </header>
 
+  <!-- Main PDF Viewer Area -->
   <main id="viewer-container">
-    <div class="empty-state" id="empty-msg">
-      <h2>Upload a Student Answer Sheet PDF to Start Checking</h2>
-      <p>Click anywhere on a page to stamp ✓, ✗, or numeric marks. All processing stays locally in your browser.</p>
+    <div class="empty-state">
+      <h3>Click "Open File" in the top-left toolbar to load an answer sheet</h3>
+      <p>Red Ink Only: ✓ Right (1) • ✗ Wrong (2) • T Text/Marks with Font Size (3) • ✎ Freehand Draw (4)</p>
     </div>
   </main>
 
-  <script src="app.js"></script>
+  <script>
+    pdfjsLib.GlobalWorkerOptions.workerSrc =
+      'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    let currentTool = 'tick'; // 'tick' | 'cross' | 'text' | 'pen'
+    let currentScale = 1.3;
+    let currentFontSize = 16; // in px at 100% scale
+    let selectedTextId = null;
+    let originalPdfBytes = null;
+    let originalFileName = 'evaluated_copy.pdf';
+    let items = [];
+
+    function setTool(tool) {
+      currentTool = tool;
+      ['tick', 'cross', 'text', 'pen'].forEach(t => {
+        document.getElementById('tool-' + t).classList.toggle('active', t === tool);
+      });
+      document.querySelectorAll('.page-wrapper').forEach(w => {
+        w.className = 'page-wrapper ' + (
+          tool === 'text' ? 'cursor-text' : tool === 'pen' ? 'cursor-pen' : 'cursor-stamp'
+        );
+      });
+    }
+
+    function setFontSize(val) {
+      const size = Math.min(48, Math.max(8, parseInt(val, 10) || 16));
+      currentFontSize = size;
+      const select = document.getElementById('font-size-select');
+      if ([...select.options].some(o => Number(o.value) === size)) {
+        select.value = String(size);
+      }
+
+      // If a text box is currently selected/edited, update its size immediately
+      if (selectedTextId !== null) {
+        const targetItem = items.find(i => i.id === selectedTextId && i.type === 'text');
+        if (targetItem) {
+          targetItem.fontSize = size;
+          const domBox = document.querySelector(`[data-item-id="${selectedTextId}"] .red-text-box`);
+          if (domBox) {
+            domBox.style.fontSize = (size * currentScale) + 'px';
+          }
+        }
+      }
+    }
+
+    function adjustFontSize(delta) {
+      setFontSize(currentFontSize + delta);
+    }
+
+    // Keyboard Shortcuts
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        printGradedPDF();
+        return;
+      }
+
+      if (document.activeElement && document.activeElement.isContentEditable) {
+        if (e.key === 'Escape') document.activeElement.blur();
+        return;
+      }
+
+      if (e.key === '1') setTool('tick');
+      if (e.key === '2') setTool('cross');
+      if (e.key === '3') setTool('text');
+      if (e.key === '4') setTool('pen');
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        undoLast();
+      }
+    });
+
+    // Load PDF
+    document.getElementById('pdf-upload').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      originalFileName = file.name.replace(/\.pdf$/i, '') + '_evaluated.pdf';
+      const buffer = await file.arrayBuffer();
+      originalPdfBytes = new Uint8Array(buffer);
+      items = [];
+      selectedTextId = null;
+      await renderAllPages();
+    });
+
+    function changeZoom(delta) {
+      if (!originalPdfBytes) return;
+      currentScale = Math.min(2.6, Math.max(0.7, +(currentScale + delta).toFixed(1)));
+      document.getElementById('zoom-level').textContent = Math.round(currentScale * 100) + '%';
+      renderAllPages();
+    }
+
+    async function renderAllPages() {
+      const container = document.getElementById('viewer-container');
+      container.innerHTML = '';
+
+      const pdf = await pdfjsLib.getDocument({ data: originalPdfBytes.slice() }).promise;
+      document.getElementById('page-info').textContent = `Pages: ${pdf.numPages}`;
+
+      for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+        const pageIndex = pageNum - 1;
+        const page = await pdf.getPage(pageNum);
+        const viewport = page.getViewport({ scale: currentScale });
+
+        const wrapper = document.createElement('div');
+        wrapper.className = 'page-wrapper ' + (
+          currentTool === 'text' ? 'cursor-text' : currentTool === 'pen' ? 'cursor-pen' : 'cursor-stamp'
+        );
+        wrapper.style.width = viewport.width + 'px';
+        wrapper.style.height = viewport.height + 'px';
+
+        const pdfCanvas = document.createElement('canvas');
+        pdfCanvas.width = viewport.width;
+        pdfCanvas.height = viewport.height;
+
+        const drawCanvas = document.createElement('canvas');
+        drawCanvas.className = 'draw-canvas';
+        drawCanvas.width = viewport.width;
+        drawCanvas.height = viewport.height;
+
+        const annoLayer = document.createElement('div');
+        annoLayer.className = 'annotation-layer';
+
+        wrapper.appendChild(pdfCanvas);
+        wrapper.appendChild(drawCanvas);
+        wrapper.appendChild(annoLayer);
+        container.appendChild(wrapper);
+
+        await page.render({ canvasContext: pdfCanvas.getContext('2d'), viewport }).promise;
+
+        redrawPageItems(pageIndex, annoLayer, drawCanvas, wrapper);
+        setupPageInteractions(wrapper, pageIndex, annoLayer, drawCanvas);
+      }
+    }
+
+    function setupPageInteractions(wrapper, pageIndex, annoLayer, drawCanvas) {
+      let isDrawing = false;
+      let currentStroke = null;
+
+      wrapper.addEventListener('mousedown', (e) => {
+        // Ignore clicks inside existing text boxes or drag handles so you can edit/move them
+        if (e.target.closest('.red-text-wrapper')) return;
+
+        // Deselect previously focused text box
+        document.querySelectorAll('.red-text-wrapper.selected').forEach(el => el.classList.remove('selected'));
+        selectedTextId = null;
+
+        const rect = wrapper.getBoundingClientRect();
+        const xRatio = (e.clientX - rect.left) / rect.width;
+        const yRatio = (e.clientY - rect.top) / rect.height;
+
+        if (currentTool === 'tick' || currentTool === 'cross') {
+          const item = { id: Date.now() + Math.random(), pageIndex, type: currentTool, xRatio, yRatio };
+          items.push(item);
+          renderSingleDOMItem(item, annoLayer, wrapper);
+        } else if (currentTool === 'text') {
+          const item = {
+            id: Date.now() + Math.random(),
+            pageIndex,
+            type: 'text',
+            xRatio,
+            yRatio,
+            text: '',
+            fontSize: currentFontSize
+          };
+          items.push(item);
+          selectedTextId = item.id;
+          const box = renderSingleDOMItem(item, annoLayer, wrapper);
+          setTimeout(() => box.focus(), 0);
+        } else if (currentTool === 'pen') {
+          isDrawing = true;
+          const penWidth = parseFloat(document.getElementById('pen-width-select').value) || 2.5;
+          currentStroke = {
+            id: Date.now() + Math.random(),
+            pageIndex,
+            type: 'pen',
+            lineWidth: penWidth,
+            points: [{ xRatio, yRatio }]
+          };
+          items.push(currentStroke);
+        }
+      });
+
+      wrapper.addEventListener('mousemove', (e) => {
+        if (!isDrawing || currentTool !== 'pen' || !currentStroke) return;
+        const rect = wrapper.getBoundingClientRect();
+        const xRatio = (e.clientX - rect.left) / rect.width;
+        const yRatio = (e.clientY - rect.top) / rect.height;
+        currentStroke.points.push({ xRatio, yRatio });
+        redrawPenCanvas(pageIndex, drawCanvas);
+      });
+
+      window.addEventListener('mouseup', () => {
+        isDrawing = false;
+        currentStroke = null;
+      });
+    }
+
+    function renderSingleDOMItem(item, annoLayer, pageWrapper) {
+      if (item.type === 'tick' || item.type === 'cross') {
+        const el = document.createElement('div');
+        el.style.left = (item.xRatio * 100) + '%';
+        el.style.top = (item.yRatio * 100) + '%';
+        el.className = item.type === 'tick' ? 'red-tick' : 'red-cross';
+        el.textContent = item.type === 'tick' ? '✓' : '✗';
+        annoLayer.appendChild(el);
+        return el;
+      }
+
+      if (item.type === 'text') {
+        const textWrap = document.createElement('div');
+        textWrap.className = 'red-text-wrapper' + (selectedTextId === item.id ? ' selected' : '');
+        textWrap.dataset.itemId = item.id;
+        textWrap.style.left = (item.xRatio * 100) + '%';
+        textWrap.style.top = (item.yRatio * 100) + '%';
+
+        // Drag handle to move existing text
+        const handle = document.createElement('span');
+        handle.className = 'drag-handle';
+        handle.textContent = '⋮⋮';
+        handle.title = 'Drag to move text';
+
+        const box = document.createElement('div');
+        box.className = 'red-text-box';
+        box.contentEditable = 'true';
+        box.spellcheck = false;
+        box.style.fontSize = ((item.fontSize || currentFontSize) * currentScale) + 'px';
+        box.textContent = item.text;
+
+        // Select text box on click/focus so font size controls apply to it
+        box.addEventListener('focus', () => {
+          document.querySelectorAll('.red-text-wrapper.selected').forEach(el => el.classList.remove('selected'));
+          textWrap.classList.add('selected');
+          selectedTextId = item.id;
+          currentFontSize = item.fontSize || 16;
+          const select = document.getElementById('font-size-select');
+          if ([...select.options].some(o => Number(o.value) === currentFontSize)) {
+            select.value = String(currentFontSize);
+          }
+        });
+
+        box.addEventListener('input', () => {
+          item.text = box.innerText;
+        });
+
+        box.addEventListener('blur', () => {
+          if (!box.innerText.trim()) {
+            items = items.filter(i => i.id !== item.id);
+            textWrap.remove();
+            if (selectedTextId === item.id) selectedTextId = null;
+          }
+        });
+
+        // Dragging logic for handle
+        let dragging = false;
+        handle.addEventListener('mousedown', (e) => {
+          e.stopPropagation();
+          dragging = true;
+          selectedTextId = item.id;
+          textWrap.classList.add('selected');
+        });
+
+        window.addEventListener('mousemove', (e) => {
+          if (!dragging) return;
+          const rect = pageWrapper.getBoundingClientRect();
+          item.xRatio = Math.min(0.98, Math.max(0.01, (e.clientX - rect.left) / rect.width));
+          item.yRatio = Math.min(0.98, Math.max(0.01, (e.clientY - rect.top) / rect.height));
+          textWrap.style.left = (item.xRatio * 100) + '%';
+          textWrap.style.top = (item.yRatio * 100) + '%';
+        });
+
+        window.addEventListener('mouseup', () => {
+          dragging = false;
+        });
+
+        textWrap.appendChild(handle);
+        textWrap.appendChild(box);
+        annoLayer.appendChild(textWrap);
+        return box;
+      }
+    }
+
+    function redrawPenCanvas(pageIndex, drawCanvas) {
+      const ctx = drawCanvas.getContext('2d');
+      ctx.clearRect(0, 0, drawCanvas.width, drawCanvas.height);
+      ctx.strokeStyle = '#dc2626'; // Strictly Red Only
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      const strokes = items.filter(i => i.pageIndex === pageIndex && i.type === 'pen');
+      for (const s of strokes) {
+        if (s.points.length < 2) continue;
+        ctx.lineWidth = (s.lineWidth || 2.5) * (currentScale / 1.3);
+        ctx.beginPath();
+        ctx.moveTo(s.points[0].xRatio * drawCanvas.width, s.points[0].yRatio * drawCanvas.height);
+        for (let k = 1; k < s.points.length; k++) {
+          ctx.lineTo(s.points[k].xRatio * drawCanvas.width, s.points[k].yRatio * drawCanvas.height);
+        }
+        ctx.stroke();
+      }
+    }
+
+    function redrawPageItems(pageIndex, annoLayer, drawCanvas, pageWrapper) {
+      annoLayer.innerHTML = '';
+      items
+        .filter(i => i.pageIndex === pageIndex && i.type !== 'pen')
+        .forEach(item => renderSingleDOMItem(item, annoLayer, pageWrapper));
+      redrawPenCanvas(pageIndex, drawCanvas);
+    }
+
+    function undoLast() {
+      if (items.length === 0) return;
+      items.pop();
+      renderAllPages();
+    }
+
+    // Build Flattened Red-Ink PDF for Print & Download
+    async function buildEvaluatedPdfBytes() {
+      const { PDFDocument, rgb, StandardFonts } = PDFLib;
+      const pdfDoc = await PDFDocument.load(originalPdfBytes.slice());
+      const font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
+      const pages = pdfDoc.getPages();
+      const RED = rgb(0.86, 0.15, 0.15);
+
+      for (const item of items) {
+        const page = pages[item.pageIndex];
+        if (!page) continue;
+        const { width, height } = page.getSize();
+
+        if (item.type === 'tick') {
+          const x = item.xRatio * width;
+          const y = height - item.yRatio * height;
+          page.drawLine({ start: { x: x - 8, y: y }, end: { x: x - 2, y: y - 7 }, thickness: 2.5, color: RED });
+          page.drawLine({ start: { x: x - 2, y: y - 7 }, end: { x: x + 11, y: y + 10 }, thickness: 2.5, color: RED });
+        } else if (item.type === 'cross') {
+          const x = item.xRatio * width;
+          const y = height - item.yRatio * height;
+          page.drawLine({ start: { x: x - 7, y: y - 7 }, end: { x: x + 7, y: y + 7 }, thickness: 2.5, color: RED });
+          page.drawLine({ start: { x: x - 7, y: y + 7 }, end: { x: x + 7, y: y - 7 }, thickness: 2.5, color: RED });
+        } else if (item.type === 'text' && item.text && item.text.trim()) {
+          const pdfFontSize = Math.round((item.fontSize || 16) * 0.8);
+          const x = (item.xRatio * width) + 8;
+          let y = height - (item.yRatio * height) - (pdfFontSize * 0.35);
+          const lines = item.text.split('\n');
+          for (const line of lines) {
+            page.drawText(line, { x, y, size: pdfFontSize, font, color: RED });
+            y -= pdfFontSize * 1.25;
+          }
+        } else if (item.type === 'pen' && item.points.length > 1) {
+          const strokeThickness = (item.lineWidth || 2.5) * 0.85;
+          for (let k = 1; k < item.points.length; k++) {
+            const p1 = item.points[k - 1];
+            const p2 = item.points[k];
+            page.drawLine({
+              start: { x: p1.xRatio * width, y: height - p1.yRatio * height },
+              end: { x: p2.xRatio * width, y: height - p2.yRatio * height },
+              thickness: strokeThickness,
+              color: RED
+            });
+          }
+        }
+      }
+
+      return await pdfDoc.save();
+    }
+
+    async function printGradedPDF() {
+      if (!originalPdfBytes) {
+        alert('Please open a PDF file first.');
+        return;
+      }
+      try {
+        const pdfBytes = await buildEvaluatedPdfBytes();
+        const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+
+        let printFrame = document.getElementById('pdf-print-frame');
+        if (printFrame) printFrame.remove();
+
+        printFrame = document.createElement('iframe');
+        printFrame.id = 'pdf-print-frame';
+        printFrame.style.position = 'fixed';
+        printFrame.style.right = '0';
+        printFrame.style.bottom = '0';
+        printFrame.style.width = '0';
+        printFrame.style.height = '0';
+        printFrame.style.border = '0';
+        printFrame.src = url;
+
+        printFrame.onload = () => {
+          setTimeout(() => {
+            printFrame.contentWindow.focus();
+            printFrame.contentWindow.print();
+          }, 250);
+        };
+
+        document.body.appendChild(printFrame);
+      } catch (err) {
+        console.error(err);
+        alert('Error preparing print view: ' + err.message);
+      }
+    }
+
+    async function downloadGradedPDF() {
+      if (!originalPdfBytes) {
+        alert('Please open a PDF file first.');
+        return;
+      }
+      try {
+        const pdfBytes = await buildEvaluatedPdfBytes();
+        const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+        const url = URL.createObjectURL(blob);
+
+        const a = document.createElement('a');
+        a.style.display = 'none';
+        a.href = url;
+        a.download = originalFileName;
+        document.body.appendChild(a);
+        a.click();
+
+        setTimeout(() => {
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        }, 1000);
+      } catch (err) {
+        console.error(err);
+        alert('Error generating PDF: ' + err.message);
+      }
+    }
+  </script>
 </body>
 </html>
